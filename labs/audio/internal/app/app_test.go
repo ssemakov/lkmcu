@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 func TestAllLessonsAndHintLevelsAreAvailable(t *testing.T) {
 	for _, lesson := range course.Lessons {
 		var out bytes.Buffer
-		if err := run(t.TempDir(), []string{"lesson", string(rune('0' + lesson.ID))}, &out, &out); err != nil {
+		if err := run(t.TempDir(), []string{"lesson", strconv.Itoa(lesson.ID)}, &out, &out); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(out.String(), lesson.File) || !strings.Contains(out.String(), "Checkpoint") && lesson.ID != 6 {
@@ -27,10 +28,12 @@ func TestAllLessonsAndHintLevelsAreAvailable(t *testing.T) {
 
 func TestCLIRejectsInvalidArgumentsBeforeCreatingWork(t *testing.T) {
 	for _, args := range [][]string{
-		{"lesson", "0"}, {"lesson", "7"}, {"hint", "3", "4"}, {"check", "unknown"},
+		{"lesson", "0"}, {"lesson", strconv.Itoa(len(course.Lessons) + 1)}, {"hint", "3", "4"}, {"check", "unknown"},
 		{"experiment"}, {"experiment", "sine", "--frequency", "NaN"},
 		{"experiment", "sine", "--duration", "25ms"},
 		{"experiment", "silence", "extra"}, {"experiment", "silence", "--unknown"},
+		{"mix", "unknown"}, {"mix", "noise", "--sources", "9"}, {"mix", "single", "--gains", "1,0"},
+		{"mix", "opposite", "--gains", "1,no"}, {"mix", "empty", "--duration", "25ms"},
 		{"report", "--path"}, {"not-a-command"},
 	} {
 		root := t.TempDir()

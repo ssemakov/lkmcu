@@ -1,11 +1,53 @@
-# Audio lab · Phase 1
+# Audio lab
 
-A native Go lab for the PCM model behind the N-source audio mixer in
+A native Go lab for PCM and aligned mixing behind the N-source audio mixer in
 [issue #9](https://github.com/ssemakov/lkmcu/issues/9).
 This is a separate Go module with no third-party dependencies. Unfinished
 exercises do not participate in the parent module's test run.
 
-## Start
+See [HANDOFF.md](HANDOFF.md) for the architecture and later phases.
+
+## Phase 2 · Aligned mixing
+
+From this directory, start with lesson 7 and implement `MixAligned` in
+`exercises/07_mix.go`. The six lessons share this function. The checks start
+failing at the stub and test different parts of the same contract.
+
+```sh
+./audiolab lesson 7
+./audiolab check 7
+./audiolab mix single --gains 0.25
+./audiolab report
+```
+
+| Lesson | Experiment | What to compare |
+| --- | --- | --- |
+| 7 · One source and an empty mix | `mix single`, `mix empty` | Unity gain, custom gain, and silence |
+| 8 · In-phase reinforcement | `mix in-phase --amplitude 0.75 --clip` | Source peak, raw sum above full scale, and clipped copy |
+| 9 · Opposite polarity | `mix opposite` | Exact cancellation and the residual with `--gains 1,-0.5` |
+| 10 · A silent source joins | `mix silent` | Source count and mix level relative to `mix single` |
+| 11 · Different signals and worst case | `mix tones`, `mix noise`, `mix worst --clip` | Peak and RMS growth for different and identical sources |
+| 12 · Your summing contract | `check 12`, `chat 12` | One render block, slice ownership, and range management |
+
+Run `./audiolab mix --help` for all flags. In `tones`, `noise`, and `worst`,
+use `--sources` to vary the count. Use `--gains` for a comma-separated
+list with one linear gain per input. Noise is repeatable with `--seed`.
+Mix experiments span 1 second by default and accept whole 20 ms blocks
+up to 2 seconds. The sine scenarios use your Phase 1 `Sine` function.
+`--clip` calls your Phase 1 `HardClip` on a copy of the raw sum.
+
+The report shows the original inputs before gain, their weights, the raw
+sum, and the optional clipped copy. A source counts as non-silent if its
+original PCM contains a nonzero sample anywhere in the run. A zero gain
+can mute a non-silent input. The report uses the same playback gain for all
+WAVs and retains the original amplitudes in its plot and JSON.
+
+Record your measurements and write the Phase 2 contract in
+[notes/12-summing-contract.md](notes/12-summing-contract.md).
+
+## Phase 1 · PCM
+
+### Start
 
 Install Go 1.25 or newer. From this directory:
 
@@ -21,12 +63,10 @@ experiments use your current code. You can also run
 `go run ./cmd/audiolab lesson 1`. On Windows, use that form instead of the shell
 launcher. Commands inside lessons use `audiolab` as shorthand for `./audiolab`.
 
-The exercise bodies intentionally panic with `Unimplemented`. Replace those
-panics with your work. A failed exercise check is expected at the start;
-tests are never skipped or marked passed just because an exercise is pending.
-There are no reference solutions in this module.
+Starter exercise bodies panic with `Unimplemented`. Replace those panics
+with your work. A failed exercise check is expected until you implement it.
 
-## The learning loop
+### The learning loop
 
 1. Read a lesson and make its predictions before coding.
 2. Implement its functions in `exercises/`.
@@ -52,7 +92,7 @@ Hints reveal reasoning and pseudocode; they do not edit your code.
 `exercises/sandbox.go` is an optional open-ended signal generator. Try a pulse
 train, DC plus a sine, or a signal that overloads briefly.
 
-## Experiments and reports
+### Experiments and reports
 
 You can inspect the supplied silence, impulse, and constant signals immediately:
 
@@ -116,7 +156,7 @@ of a nonzero constant can produce boundary clicks; it is not a steady tone.
 ./audiolab report work/runs/OLDER/report.html
 ./audiolab hint 3                           # First hint only
 ./audiolab hint 3 2                         # Stronger hint
-./audiolab check all                        # Six independent lesson checks
+./audiolab check all                        # Check each lesson independently
 ./audiolab chat 3                           # Print context; nothing is sent
 ./audiolab chat 3 | pbcopy                  # Optional macOS clipboard handoff
 ```
@@ -142,5 +182,5 @@ go vet ./...
 
 `go test ./...` inside **this** module also runs the learner tests and is
 expected to fail until you finish. The parent MCU module's `go test ./...`
-does not descend into this module. The next learning increment is aligned
-summation, preservation, doubling, cancellation, and silence for Phase 2.
+does not descend into this module. After aligned mixing, Phase 3 will study
+how to turn variable-length decoded chunks into fixed mixer blocks.

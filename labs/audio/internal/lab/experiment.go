@@ -37,6 +37,7 @@ type Functions struct {
 	ApplyGain   func([]float32, float64) []float32
 	AmplitudeDB func(float64) float64
 	HardClip    func([]float32) []float32
+	MixAligned  func([]float32, []exercises.MixSource) error
 }
 
 func LearnerFunctions() Functions {
@@ -44,7 +45,7 @@ func LearnerFunctions() Functions {
 		Sine: exercises.Sine, Sandbox: exercises.Sandbox,
 		Peak: exercises.Peak, RMS: exercises.RMS,
 		ApplyGain: exercises.ApplyGain, AmplitudeDB: exercises.AmplitudeDB,
-		HardClip: exercises.HardClip,
+		HardClip: exercises.HardClip, MixAligned: exercises.MixAligned,
 	}
 }
 
@@ -56,24 +57,26 @@ type Metric struct {
 }
 
 type Stage struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Samples   []float32 `json:"samples"`
-	Peak      Metric    `json:"peak"`
-	RMS       Metric    `json:"rms"`
-	PeakDBFS  Metric    `json:"peak_dbfs"`
-	OverRange int       `json:"over_range_samples"`
-	WAV       string    `json:"wav"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Samples    []float32 `json:"samples"`
+	Peak       Metric    `json:"peak"`
+	RMS        Metric    `json:"rms"`
+	PeakDBFS   Metric    `json:"peak_dbfs"`
+	OverRange  int       `json:"over_range_samples"`
+	WAV        string    `json:"wav"`
+	SourceGain *float32  `json:"source_gain,omitempty"`
 }
 
 type Experiment struct {
-	Version      int     `json:"version"`
-	CreatedAt    string  `json:"created_at"`
-	Config       Config  `json:"config"`
-	SampleRate   int     `json:"sample_rate"`
-	BlockSamples int     `json:"block_samples"`
-	PlaybackGain float64 `json:"playback_gain"`
-	Stages       []Stage `json:"stages"`
+	Version      int         `json:"version"`
+	CreatedAt    string      `json:"created_at"`
+	Config       Config      `json:"config"`
+	SampleRate   int         `json:"sample_rate"`
+	BlockSamples int         `json:"block_samples"`
+	PlaybackGain float64     `json:"playback_gain"`
+	Stages       []Stage     `json:"stages"`
+	Mix          *MixSummary `json:"mix,omitempty"`
 }
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
@@ -153,6 +156,11 @@ func Build(c Config, f Functions) (*Experiment, error) {
 		}
 		e.Stages = append(e.Stages, Stage{ID: "clipped", Name: "Hard clipped", Samples: current, WAV: "clipped.wav"})
 	}
+	e.measureStages(f)
+	return e, nil
+}
+
+func (e *Experiment) measureStages(f Functions) {
 	maxAbs := 0.0
 	for i := range e.Stages {
 		s := &e.Stages[i]
@@ -177,7 +185,6 @@ func Build(c Config, f Functions) (*Experiment, error) {
 	if maxAbs > 0 {
 		e.PlaybackGain = math.Min(e.PlaybackGain, 0.9/maxAbs)
 	}
-	return e, nil
 }
 
 func callSamples(name string, count int, fn func() []float32) (samples []float32, err error) {
@@ -187,15 +194,19 @@ func callSamples(name string, count int, fn func() []float32) (samples []float32
 		}
 	}()
 	samples = fn()
+	return samples, validateSamples(name, count, samples)
+}
+
+func validateSamples(name string, count int, samples []float32) error {
 	if len(samples) != count {
-		return nil, fmt.Errorf("%s returned %d samples; want exactly %d", name, len(samples), count)
+		return fmt.Errorf("%s returned %d samples; want exactly %d", name, len(samples), count)
 	}
 	for i, v := range samples {
 		if !finite(float64(v)) {
-			return nil, fmt.Errorf("%s returned non-finite sample at index %d", name, i)
+			return fmt.Errorf("%s returned non-finite sample at index %d", name, i)
 		}
 	}
-	return samples, nil
+	return nil
 }
 
 func measure(fn func() float64, db bool) (m Metric) {

@@ -20,17 +20,18 @@ import (
 	"github.com/ssemakov/lkmcu/labs/audio/internal/lab"
 )
 
-const help = `Audio lab · Phase 1: the PCM model
+const help = `Audio lab · PCM and aligned mixing
 
 Use ./audiolab from labs/audio; the launcher rebuilds through Go's cache.
 Or replace audiolab below with: go run ./cmd/audiolab
 Lesson commands use audiolab as shorthand for ./audiolab.
 
-  lessons                       List the six lessons
+  lessons                       List lessons by phase
   lesson N                      Explanation, predictions, task, and references
   hint N [1|2|3]                Reveal one hint (default: 1)
   check N|all                   Run native Go exercise tests; save check logs
   experiment SIGNAL [flags]     Generate PCM using your functions
+  mix SCENARIO [flags]          Compare aligned sources and your raw sum
   report [--path] [PATH]        Open latest/selected HTML report, or print its path
   chat N                        Print a context packet to paste into a chat
   help                          Show this help
@@ -46,15 +47,19 @@ Experiment flags:
   --prediction TEXT   Save a prediction in the report
   --note TEXT         Save an observation in the report
 
+Mix scenarios: empty, single, in-phase, opposite, silent, tones, noise, worst
+Run audiolab mix SCENARIO --help for flags.
+
 Examples:
   audiolab lesson 1
   audiolab experiment impulse --duration 20ms --at 480
   audiolab experiment sine --amplitude 0.5 --gain 3 --clip
+  audiolab mix in-phase --amplitude 0.75 --clip
   audiolab report
 
 Exercise functions start unfinished. Silence, impulse, and constant can be
 plotted immediately; measurements stay Pending until you implement them.
-Sine, gain, clipping, and sandbox require their respective implementations.
+Sine, gain, clipping, sandbox, and mix require their respective implementations.
 All runs are preserved under work/runs; work/ is ignored by Git.
 `
 
@@ -76,7 +81,12 @@ func run(root string, args []string, out, errOut io.Writer) error {
 		if len(args) != 1 {
 			return fmt.Errorf("usage: audiolab lessons")
 		}
+		phase := 0
 		for _, l := range course.Lessons {
+			if l.Phase != phase {
+				phase = l.Phase
+				fmt.Fprintf(out, "\nPhase %d\n", phase)
+			}
 			fmt.Fprintf(out, "%d  %-28s exercises/%s\n", l.ID, l.Title, l.File)
 		}
 		fmt.Fprintln(out, "\nStart: audiolab lesson 1\nChecks are real tests, not completion markers. Unfinished checks fail.")
@@ -91,7 +101,7 @@ func run(root string, args []string, out, errOut io.Writer) error {
 		}
 		id, err := strconv.Atoi(args[1])
 		if err != nil {
-			return fmt.Errorf("lesson must be a number from 1 to 6")
+			return fmt.Errorf("lesson must be a number from 1 to %d", len(course.Lessons))
 		}
 		l, err := course.Get(id)
 		if err != nil {
@@ -116,7 +126,7 @@ func run(root string, args []string, out, errOut io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(out, content)
-		fmt.Fprintf(out, "\nEdit: %s\nHints: audiolab hint %d [1|2|3]\n", filepath.Join(root, "exercises", l.File), l.ID)
+		fmt.Fprintf(out, "\nExercise code: %s\nHints: audiolab hint %d [1|2|3]\n", filepath.Join(root, "exercises", l.File), l.ID)
 		return nil
 	case "check":
 		if len(args) != 2 {
@@ -137,6 +147,8 @@ func run(root string, args []string, out, errOut io.Writer) error {
 		return check(root, selected, out, errOut)
 	case "experiment":
 		return experiment(root, args[1:], out, errOut)
+	case "mix":
+		return mixExperiment(root, args[1:], out, errOut)
 	case "report":
 		return report(root, args[1:], out, errOut)
 	default:
@@ -232,13 +244,21 @@ func experiment(root string, args []string, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return saveExperiment(root, e, out)
+}
+
+func saveExperiment(root string, e *lab.Experiment, out io.Writer) error {
 	path, err := lab.Save(root, e)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "%s · %s · %d samples · %d blocks\n", c.Signal, c.Duration, len(e.Stages[0].Samples), len(e.Stages[0].Samples)/lab.BlockSamples)
+	count := len(e.Stages[0].Samples)
+	fmt.Fprintf(out, "%s · %s · %d samples · %d blocks\n", e.Config.Signal, e.Config.Duration, count, count/e.BlockSamples)
+	if e.Mix != nil {
+		printMixSummary(out, e.Mix)
+	}
 	for _, s := range e.Stages {
-		fmt.Fprintf(out, "  %-14s peak %-9s RMS %-9s peak dBFS %-9s outside ±1: %d\n", s.Name, s.Peak.Display, s.RMS.Display, s.PeakDBFS.Display, s.OverRange)
+		fmt.Fprintf(out, "  %-25s peak %-9s RMS %-9s peak dBFS %-9s outside ±1: %d\n", stageLabel(s), s.Peak.Display, s.RMS.Display, s.PeakDBFS.Display, s.OverRange)
 	}
 	fmt.Fprintf(out, "\nShared listening gain: %.6g (original PCM is in data.json)\nReport: %s\nOpen: audiolab report\n", e.PlaybackGain, path)
 	return nil
@@ -317,7 +337,7 @@ func chat(root string, l course.Lesson, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "I'm studying Phase 1 PCM in Go, lesson %d: %s.\nHelp me reason about the code. Start with questions or a conceptual hint; show a full implementation only if I ask.\n\nLesson:\n%s\nMy current code:\n\n%s\n", l.ID, l.Title, text, code)
+	fmt.Fprintf(out, "I'm studying audio in Go, Phase %d, lesson %d: %s.\nHelp me reason about the code. Start with questions or a conceptual hint; show a full implementation only if I ask.\n\nLesson:\n%s\nMy current code:\n\n%s\n", l.Phase, l.ID, l.Title, text, code)
 	if data, err := os.ReadFile(filepath.Join(root, "work", "checks", fmt.Sprintf("%02d.txt", l.ID))); err == nil {
 		fmt.Fprintf(out, "\nMost recent check (may predate current edits):\n%s\n", data)
 	} else {
@@ -327,19 +347,27 @@ func chat(root string, l course.Lesson, out io.Writer) error {
 		if raw, err := os.ReadFile(filepath.Join(filepath.Dir(path), "data.json")); err == nil {
 			var e lab.Experiment
 			if json.Unmarshal(raw, &e) == nil {
-				fmt.Fprintf(out, "\nLatest experiment snapshot (may be from a different lesson):\nSignal: %s, duration: %s, frequency: %g Hz, amplitude: %g, clip: %t\n", e.Config.Signal, e.Config.Duration, e.Config.Frequency, e.Config.Amplitude, e.Config.Clip)
-				if e.Config.Gain != nil {
-					fmt.Fprintf(out, "Gain: %g\n", *e.Config.Gain)
+				fmt.Fprintln(out, "\nLatest experiment snapshot (may be from a different lesson):")
+				if e.Mix != nil {
+					fmt.Fprintf(out, "Mix: %s, duration: %s, amplitude: %g, clip: %t\n", e.Mix.Scenario, e.Config.Duration, e.Config.Amplitude, e.Config.Clip)
+					printMixSummary(out, e.Mix)
+				} else {
+					fmt.Fprintf(out, "Signal: %s, duration: %s, frequency: %g Hz, amplitude: %g, clip: %t\n", e.Config.Signal, e.Config.Duration, e.Config.Frequency, e.Config.Amplitude, e.Config.Clip)
+					if e.Config.Gain != nil {
+						fmt.Fprintf(out, "Gain: %g\n", *e.Config.Gain)
+					}
 				}
 				fmt.Fprintf(out, "Prediction: %s\nObservation: %s\n", e.Config.Prediction, e.Config.Note)
 				for _, s := range e.Stages {
-					fmt.Fprintf(out, "%s: peak=%s RMS=%s sample-peak dBFS=%s over-range=%d\n", s.Name, s.Peak.Display, s.RMS.Display, s.PeakDBFS.Display, s.OverRange)
+					fmt.Fprintf(out, "%s: peak=%s RMS=%s sample-peak dBFS=%s over-range=%d\n", stageLabel(s), s.Peak.Display, s.RMS.Display, s.PeakDBFS.Display, s.OverRange)
 				}
 			}
 		}
 	}
 	notePath := "notes/observations.md"
-	if l.ID == 6 {
+	if l.Phase == 2 {
+		notePath = "notes/12-summing-contract.md"
+	} else if l.ID == 6 {
 		notePath = "notes/06-pcm-contract.md"
 	}
 	if data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(notePath))); err == nil {
