@@ -32,7 +32,7 @@ func MixAligned(dst []float32, sources []MixSource) error {
 
 	for _, src := range sources {
 		for i := range dst {
-			dst[i] = src.Samples[i] * src.Gain
+			dst[i] += src.Samples[i] * src.Gain
 		}
 	}
 
